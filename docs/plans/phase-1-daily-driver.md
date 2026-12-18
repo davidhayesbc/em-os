@@ -119,7 +119,7 @@ Everything in Phase 0's Global Constraints applies, plus:
 
 - [x] **P1-12** Connector runtime, registry, scheduler, offline handling, fixture invoker — deps: Phase 0 — claim: done · 00db3b2
 - [x] **P1-13** MCP direct transport + tool-mapping presets — deps: P1-12 — claim: done · 8e04828
-- [ ] **P1-14** Calendar connector (MCP capability + ICS native) — deps: P1-01, P1-04, P1-09, P1-12, P1-13 — claim: —
+- [x] **P1-14** Calendar connector (MCP capability + ICS native) — deps: P1-01, P1-04, P1-09, P1-12, P1-13 — claim: done · 9c2722d5c838608c1520880dd02d6d5a85642fc0
 
 **MCP server + Claude Code**
 
@@ -130,7 +130,7 @@ Everything in Phase 0's Global Constraints applies, plus:
 **Importer (ephemeral, `@emos/importer-em-template`)**
 
 - [x] **P1-16** Synthetic em-template fixture workspace (with pinned mtimes) — deps: Phase 0 — claim: done · 4494479
-- [ ] **P1-17** Importer framework + Markdown / todo-line parsers — deps: P1-16 — claim: —
+- [x] **P1-17** Importer framework + Markdown / todo-line parsers — deps: P1-16 — claim: done · 84db0f6
 - [ ] **P1-18** People + Stakeholders import — deps: P1-01, P1-17 — claim: —
 - [ ] **P1-19** Meetings, notes and daily-log import — deps: P1-04, P1-09, P1-18 — claim: —
 - [ ] **P1-21** Risks, decisions, goals, growth and reference import — deps: P1-02, P1-04, P1-17 — claim: —
@@ -820,18 +820,18 @@ Repo methods are synchronous. Handlers validate foreign ids and throw `ApiError(
   - the DTO `end` is local midnight of the day *after* the last day (exclusive, like ICS `DTEND;VALUE=DATE`);
   - both are expressed as UTC instants for the display time zone. For example, a one-day event on 2026-10-23 in `America/Vancouver` (UTC−7 that day) has `start: "2026-10-23T07:00:00.000Z"` and `end: "2026-10-24T07:00:00.000Z"`.
 
-- [ ] **Step 1: Write the failing tests.**
-  - A two-page fixture produces N meetings.
-  - A re-sync produces no duplicates.
-  - A cancelled event is marked cancelled.
-  - An attendee email matching a person's identity sets `personId`.
-  - A weekly RRULE in `sample.ics` yields 3 instances in the window.
-  - A timed event with `TZID=America/New_York` stores the correct UTC.
-  - An all-day event sets `allDay: true`.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat(p1-14): calendar connector over mcp or ics`.
+- [x] **Step 1: Write the failing tests.**
+  - [x] A two-page fixture produces N meetings.
+  - [x] A re-sync produces no duplicates.
+  - [x] A cancelled event is marked cancelled.
+  - [x] An attendee email matching a person's identity sets `personId`.
+  - [x] A weekly RRULE in `sample.ics` yields 3 instances in the window.
+  - [x] A timed event with `TZID=America/New_York` stores the correct UTC.
+  - [x] An all-day event sets `allDay: true`.
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run.** Expected: PASS.
+- [x] **Step 5: Commit** `feat(p1-14): calendar connector over mcp or ics`.
 
 **Acceptance:**
 - Fixture-driven tests pass for both transports.
@@ -932,7 +932,7 @@ Repo methods are synchronous. Handlers validate foreign ids and throw `ApiError(
   export function runUnits(store: Store, units: ImportUnit[], ctx: ImportCtx, dryRun: boolean): ImportReportCounts;   // idempotent via import_keys; dryRun applies inside a rolled-back transaction
   ```
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `parseMarkdown` on a CRLF file gives the same sections as on LF.
   - Nested `##` / `###` build a tree.
   - `parseTodoLine("- [ ] 2026-09-22 — ([[People/Jane-Doe|Jane]] + Morgan) **Share test matrix** !next #ws:proj-x #risk-R8 <!-- id:teamv2readpaths --> <!-- id:a1b2c3 -->", 3)` → owners `["Jane Doe", "Morgan"]`, urgency `next`, workstream `proj-x`, tags `["risk-R8"]`, ids `["a1b2c3", "teamv2readpaths"]` (6-char first).
@@ -941,10 +941,10 @@ Repo methods are synchronous. Handlers validate foreign ids and throw `ApiError(
   - A plain bullet → null.
   - `runUnits` twice → the second run creates 0 records.
   - `dryRun` leaves the DB unchanged.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat(p1-17): importer framework and markdown/todo parsers`.
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run.** Expected: PASS.
+- [x] **Step 5: Commit** `feat(p1-17): importer framework and markdown/todo parsers`.
 
 **Acceptance:** The parsers tolerate the fixture's drift cases. Units are idempotent.
 

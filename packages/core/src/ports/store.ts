@@ -3,6 +3,7 @@
  * fields to this interface; keep this file append-only.
  */
 import type { DayPlansRepo } from "./repos/day-plans.js";
+import type { ImportKeysRepo } from "./repos/import-keys.js";
 import type { SettingsRepo } from "./repos/settings.js";
 import type { SyncStateRepo } from "./repos/sync-state.js";
 
@@ -12,6 +13,7 @@ export interface Store {
   commitments: import("./repos/commitments.js").CommitmentsRepo;
   dayPlans: DayPlansRepo;
   goals: import("./repos/goals.js").GoalsRepo;
+  importKeys: ImportKeysRepo;
   meetings: import("./repos/meetings.js").MeetingsRepo;
   people: import("./repos/people.js").PeopleRepo;
   settings: SettingsRepo;
