@@ -1,4 +1,11 @@
-import { addLocalDays, buildToday, type SyncState, startOfLocalDay, toLocalDate } from "@emos/core";
+import {
+  addLocalDays,
+  buildToday,
+  type SyncState,
+  startOfLocalDay,
+  toLocalDate,
+  workWeekDates,
+} from "@emos/core";
 import type { Handler } from "../context.js";
 
 function gatherToday(
@@ -15,6 +22,17 @@ function gatherToday(
   const dayEnd = startOfLocalDay(addLocalDays(localDate, 1), timeZone).toISOString();
 
   const meetings = ctx.store.meetings.listRange(dayStart, dayEnd);
+  // Week Load displays configured days in profile order, not necessarily date order.
+  const weekDates = workWeekDates(localDate, profile.workWeek).sort();
+  const firstWorkDate = weekDates[0];
+  const lastWorkDate = weekDates.at(-1);
+  const weekMeetings =
+    firstWorkDate != null && lastWorkDate != null
+      ? ctx.store.meetings.listRange(
+          startOfLocalDay(firstWorkDate, timeZone).toISOString(),
+          startOfLocalDay(addLocalDays(lastWorkDate, 1), timeZone).toISOString(),
+        )
+      : [];
   const commitments = ctx.store.commitments.list({});
   const goals = ctx.store.goals.list();
 
@@ -41,6 +59,7 @@ function gatherToday(
     },
     commitments,
     meetings,
+    weekMeetings,
     goals,
     sourceItems,
     syncStates,

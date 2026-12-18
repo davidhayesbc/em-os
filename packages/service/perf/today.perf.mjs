@@ -188,6 +188,7 @@ function main() {
         profile,
         commitments,
         meetings,
+        weekMeetings: meetings,
         goals: [],
         sourceItems: [],
         syncStates: [],

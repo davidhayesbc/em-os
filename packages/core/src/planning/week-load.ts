@@ -18,7 +18,7 @@ export interface DayLoad {
 }
 
 /**
- * Compute per-day meeting load for a work week.
+ * Resolve the local dates in a configured workweek.
  *
  * `workWeek` is a list of weekday indexes (0 = Sunday, 6 = Saturday). It is not
  * required to be contiguous, sorted, or unique. The week starts on the first
@@ -26,6 +26,21 @@ export interface DayLoad {
  * day. The result has one entry per distinct `workWeek` day, in listed order,
  * with duplicates collapsed by resolved date.
  */
+export function workWeekDates(weekOf: LocalDate, workWeek: readonly number[]): LocalDate[] {
+  const firstDay = workWeek[0];
+  if (firstDay == null) return [];
+
+  const daysBack = (localWeekdayIndex(weekOf) - firstDay + 7) % 7;
+  const weekStart = addLocalDays(weekOf, -daysBack);
+  const dates = new Set<LocalDate>();
+  for (const weekday of workWeek) {
+    if (weekday == null) continue;
+    dates.add(addLocalDays(weekStart, (weekday - firstDay + 7) % 7));
+  }
+  return [...dates];
+}
+
+/** Compute per-day meeting load for a workweek. */
 export function weekLoad(i: {
   weekOf: LocalDate;
   workWeek: number[];
@@ -34,14 +49,8 @@ export function weekLoad(i: {
   meetings: Meeting[];
   commitments: Commitment[];
 }): DayLoad[] {
-  if (i.workWeek.length === 0) return [];
-
-  const firstDay = i.workWeek[0];
-  if (firstDay == null) return [];
-
-  const weekOfWeekday = localWeekdayIndex(i.weekOf);
-  const daysBack = (weekOfWeekday - firstDay + 7) % 7;
-  const weekStart = addLocalDays(i.weekOf, -daysBack);
+  const dates = workWeekDates(i.weekOf, i.workWeek);
+  if (dates.length === 0) return [];
 
   const workStart = parseWallTime(i.workingHours.start);
   const workEnd = parseWallTime(i.workingHours.end);
@@ -50,15 +59,7 @@ export function weekLoad(i: {
   }
 
   const result: DayLoad[] = [];
-  const seenDates = new Set<LocalDate>();
-
-  for (let index = 0; index < i.workWeek.length; index += 1) {
-    const weekday = i.workWeek[index];
-    if (weekday == null) continue;
-    const date = addLocalDays(weekStart, (weekday - firstDay + 7) % 7);
-    if (seenDates.has(date)) continue;
-    seenDates.add(date);
-
+  for (const date of dates) {
     const workStartMs = localInstant(date, i.timeZone, workStart).getTime();
     const workEndMs = localInstant(date, i.timeZone, workEnd).getTime();
     const workingMinutes = Math.round((workEndMs - workStartMs) / 60000);

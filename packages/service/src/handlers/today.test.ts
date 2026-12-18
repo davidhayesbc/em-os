@@ -222,6 +222,44 @@ describe("today API", () => {
     expect(refreshedIds).not.toEqual(firstIds);
   });
 
+  it.each(todayOps)("%s includes Thursday's meeting in Monday's Week Load only", async (op) => {
+    const monday = "2026-10-19";
+    const thursday = "2026-10-22";
+    const dataDir = tmpDir();
+    const seedDb = openDb(dataLayout(dataDir).dbFile);
+    try {
+      createMeetingsRepo(seedDb, {
+        now: () => new Date(`${monday}T08:00:00Z`),
+        id: (prefix) => `${prefix}_workshop`,
+      }).upsertExternal(externalMeeting(`${thursday}T09:00:00.000Z`, `${thursday}T15:00:00.000Z`));
+    } finally {
+      seedDb.close();
+    }
+    const svc = await startTestService({ dataDir });
+    const client = createClient({
+      transport: httpTransport(`http://127.0.0.1:${svc.port}`),
+      token: svc.token,
+    });
+    await client.call("settings.update", {
+      patch: {
+        displayTimeZone: "UTC",
+        workWeek: [1, 2, 3, 4, 5],
+        workingHours: { start: "09:00", end: "17:00" },
+      },
+    });
+
+    const mondayResult = await client.call(op, { localDate: monday });
+    const thursdayResult = await client.call(op, { localDate: thursday });
+    const expectedLoad = { meetingMinutes: 360, workingMinutes: 480, overloaded: true };
+    expect(mondayResult.header.meetingCount).toBe(0);
+    expect(mondayResult.timeline.meetings).toEqual([]);
+    expect(thursdayResult.header.meetingCount).toBe(1);
+    expect(thursdayResult.weekLoad.find((bar) => bar.date === thursday)).toMatchObject(
+      expectedLoad,
+    );
+    expect(mondayResult.weekLoad.find((bar) => bar.date === thursday)).toMatchObject(expectedLoad);
+  });
+
   describe.each(todayOps)("%s day plan recovery", (op) => {
     it.each(["malformed", "non-array", "mixed/stale", "duplicate"] as const)(
       "replaces a %s plan in place",
