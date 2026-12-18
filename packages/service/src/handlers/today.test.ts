@@ -8,12 +8,33 @@ import {
   openDb,
 } from "@emos/store-sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, startTestService, tmpDir } from "../test-helpers.js";
+import {
+  authHeaders,
+  cleanup,
+  request,
+  startTestService,
+  type TestService,
+  tmpDir,
+} from "../test-helpers.js";
 
 afterEach(cleanup);
 
 const at = "2026-10-25T12:00:00.000Z";
 const localDate = "2026-10-25";
+const todayOps = ["today.get", "today.refresh"] as const;
+
+function todayRequest(svc: TestService, op: (typeof todayOps)[number], body: string) {
+  return request(svc.port, { path: `/rpc/${op}`, headers: authHeaders(svc.token), body });
+}
+
+function storedPlans(dataDir: string) {
+  const db = openDb(dataLayout(dataDir).dbFile);
+  try {
+    return db.prepare("SELECT local_date, commitment_ids FROM day_plans ORDER BY local_date").all();
+  } finally {
+    db.close();
+  }
+}
 
 function personInput(displayName: string): NewPerson {
   return {
@@ -201,25 +222,126 @@ describe("today API", () => {
     expect(refreshedIds).not.toEqual(firstIds);
   });
 
-  it("does not expose pinProvenance, ticketId or confidence on the today.get wire", async () => {
+  describe.each(todayOps)("%s day plan recovery", (op) => {
+    it.each(["malformed", "non-array", "mixed/stale", "duplicate"] as const)(
+      "replaces a %s plan in place",
+      async (damage) => {
+        const dataDir = tmpDir();
+        const seedDb = openDb(dataLayout(dataDir).dbFile);
+        let ids: string[];
+        let seedCount = 0;
+        try {
+          const deps = {
+            now: () => new Date(at),
+            id: (prefix: string) => `${prefix}_seed_${++seedCount}`,
+          };
+          const self = createPeopleRepo(seedDb, deps).create(personInput("Self"));
+          const commitments = createCommitmentsRepo(seedDb, deps);
+          const active = commitments.create(commitmentInput({ title: "Active", ownerId: self.id }));
+          const done = commitments.create(
+            commitmentInput({
+              title: "Done",
+              ownerId: self.id,
+              status: "done",
+              completedAt: at,
+            }),
+          );
+          const stored = {
+            malformed: "[",
+            "non-array": "null",
+            "mixed/stale": JSON.stringify([done.id, null, "cmt_missing", 12, active.id]),
+            duplicate: JSON.stringify([done.id, active.id, done.id]),
+          }[damage];
+          ids =
+            op === "today.get" && (damage === "mixed/stale" || damage === "duplicate")
+              ? [done.id, active.id]
+              : [active.id];
+          // Simulate damaged storage without weakening the service connection's constraints.
+          if (damage === "malformed" || damage === "non-array") {
+            seedDb.exec("PRAGMA ignore_check_constraints = ON");
+          }
+          seedDb.prepare("INSERT INTO day_plans VALUES (?, ?, ?)").run(localDate, stored, at);
+        } finally {
+          seedDb.close();
+        }
+
+        const svc = await startTestService({ dataDir });
+        const assertRepaired = async (call: (typeof todayOps)[number]) => {
+          const res = await todayRequest(svc, call, JSON.stringify({ localDate }));
+          expect(res.status).toBe(200);
+          expect(res.json).toMatchObject({
+            ok: true,
+            result: {
+              top: ids.map((id) => ({ commitment: { id } })),
+              progress: { done: ids.length === 2 ? 1 : 0, total: ids.length },
+            },
+          });
+          expect(storedPlans(dataDir)).toEqual([
+            { local_date: localDate, commitment_ids: JSON.stringify(ids) },
+          ]);
+        };
+        await assertRepaired(op);
+        await assertRepaired("today.get");
+      },
+    );
+  });
+
+  describe.each(todayOps)("%s date inputs", (op) => {
+    it("rejects unsupported and malformed dates without persisting any plan", async () => {
+      const svc = await startTestService();
+      for (const date of [
+        "0099-06-15",
+        "0100-12-31",
+        "9999-01-01",
+        "9999-12-31",
+        "2026-02-30",
+        "2026-1-01",
+        "2026-01-01T00:00:00Z",
+        null,
+        20260101,
+      ]) {
+        const res = await todayRequest(svc, op, JSON.stringify({ localDate: date }));
+        expect(res.status, JSON.stringify(date)).toBe(400);
+        expect(res.json).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+      }
+      expect(storedPlans(svc.dataDir)).toEqual([]);
+    });
+
+    it("accepts both supported endpoints and dates crossing an ordinary year boundary", async () => {
+      const svc = await startTestService();
+      const dates = ["0101-01-01", "2026-12-31", "2027-01-01", "9998-12-31"];
+      for (const date of dates) {
+        const res = await todayRequest(svc, op, JSON.stringify({ localDate: date }));
+        expect(res.status, date).toBe(200);
+        expect(res.json).toMatchObject({ ok: true, result: { localDate: date } });
+      }
+      expect(storedPlans(svc.dataDir)).toEqual(
+        dates.map((date) => ({ local_date: date, commitment_ids: "[]" })),
+      );
+    });
+  });
+
+  it.each(todayOps)("%s omits populated internal fields from the wire", async (op) => {
     const dataDir = tmpDir();
     const seedDb = openDb(dataLayout(dataDir).dbFile);
-    let selfId: string;
+    let topId: string;
+    let waitingId: string;
     let seedCount = 0;
     try {
       const people = createPeopleRepo(seedDb, {
         now: () => new Date(at),
         id: (prefix) => `${prefix}_self_${++seedCount}`,
       });
-      selfId = people.create(personInput("Self")).id;
+      const selfId = people.create(personInput("Self")).id;
 
       const commitments = createCommitmentsRepo(seedDb, {
         now: () => new Date(at),
         id: (prefix) => `${prefix}_cmt_${++seedCount}`,
       });
-      commitments.create(
+      topId = commitments.create(
         commitmentInput({
           title: "internal",
+          createdBy: "extractor",
           ownerId: selfId,
           due: { date: localDate, time: null, timeZone: "UTC" },
           pinned: true,
@@ -227,10 +349,11 @@ describe("today API", () => {
           ticketId: "tkt_internal_2",
           confidence: 0.66,
         }),
-      );
-      commitments.create(
+      ).id;
+      waitingId = commitments.create(
         commitmentInput({
           title: "waiting",
+          createdBy: "extractor",
           ownerId: selfId,
           direction: "owed_to_me",
           due: { date: localDate, time: null, timeZone: "UTC" },
@@ -239,35 +362,36 @@ describe("today API", () => {
           ticketId: "tkt_internal_3",
           confidence: 0.75,
         }),
-      );
+      ).id;
+      expect(commitments.get(topId)).toMatchObject({
+        pinProvenance: "system",
+        ticketId: "tkt_internal_2",
+        confidence: 0.66,
+      });
+      expect(commitments.get(waitingId)).toMatchObject({
+        pinProvenance: "system",
+        ticketId: "tkt_internal_3",
+        confidence: 0.75,
+      });
     } finally {
       seedDb.close();
     }
 
     const svc = await startTestService({ dataDir });
-    const client = createClient({
-      transport: httpTransport(`http://127.0.0.1:${svc.port}`),
-      token: svc.token,
+    const res = await todayRequest(svc, op, JSON.stringify({ localDate }));
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({
+      ok: true,
+      result: {
+        top: [{ commitment: { id: topId } }],
+        waitingOn: [{ id: waitingId }],
+      },
     });
-
-    const result = await client.call("today.get", { localDate });
-    expect(result.top).toHaveLength(1);
-    expect(result.waitingOn).toHaveLength(1);
-
-    const topCommitment = result.top[0]?.commitment;
-    const waitingCommitment = result.waitingOn[0];
-    expect(topCommitment).toBeDefined();
-    expect(waitingCommitment).toBeDefined();
-    expect(topCommitment).not.toHaveProperty("pinProvenance");
-    expect(topCommitment).not.toHaveProperty("ticketId");
-    expect(topCommitment).not.toHaveProperty("confidence");
-    expect(waitingCommitment).not.toHaveProperty("pinProvenance");
-    expect(waitingCommitment).not.toHaveProperty("ticketId");
-    expect(waitingCommitment).not.toHaveProperty("confidence");
-
-    const serialized = JSON.stringify(result);
-    expect(serialized).not.toContain('"pinProvenance"');
-    expect(serialized).not.toContain('"ticketId"');
-    expect(serialized).not.toContain('"confidence"');
+    for (const field of ["pinProvenance", "ticketId", "confidence", "effectiveIds"]) {
+      expect(res.json).not.toHaveProperty(["result", field]);
+      expect(res.json).not.toHaveProperty(["result", "top", "0", "commitment", field]);
+      expect(res.json).not.toHaveProperty(["result", "waitingOn", "0", field]);
+      expect(res.text).not.toContain(`"${field}"`);
+    }
   });
 });

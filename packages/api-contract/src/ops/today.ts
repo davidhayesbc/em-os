@@ -81,14 +81,22 @@ export const Today = z.object({
 
 export type Today = z.infer<typeof Today>;
 
+// Leave a full calendar year of headroom for zoned day/week calculations:
+// Date.UTC remaps years 00–99, and the wire schemas require four-digit years.
+const TodayInput = z.object({
+  localDate: LocalDate.refine((date) => date >= "0101-01-01" && date <= "9998-12-31", {
+    message: "Expected a date from 0101-01-01 through 9998-12-31",
+  }).optional(),
+});
+
 export const todayGet = defineOp({
   name: "today.get",
-  input: z.object({ localDate: LocalDate.optional() }),
+  input: TodayInput,
   output: Today,
 });
 
 export const todayRefresh = defineOp({
   name: "today.refresh",
-  input: z.object({ localDate: LocalDate.optional() }),
+  input: TodayInput,
   output: Today,
 });

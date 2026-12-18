@@ -1,12 +1,4 @@
-import type { SyncState } from "@emos/core";
-import {
-  addLocalDays,
-  buildToday,
-  rank,
-  selectTop,
-  startOfLocalDay,
-  toLocalDate,
-} from "@emos/core";
+import { addLocalDays, buildToday, type SyncState, startOfLocalDay, toLocalDate } from "@emos/core";
 import type { Handler } from "../context.js";
 
 function gatherToday(
@@ -33,26 +25,7 @@ function gatherToday(
     ctx.store.syncState.get(entry.def.id),
   );
 
-  let dayPlanIds = ctx.store.dayPlans.get(localDate);
-  if (dayPlanIds == null || refresh) {
-    const ranked = rank({
-      now,
-      timeZone,
-      commitments,
-      meetings,
-      goals,
-      sourceItems,
-      config: profile.rank,
-    });
-    const commitmentsById = new Map(commitments.map((c) => [c.id, c]));
-    const goalsById = new Map(goals.map((g) => [g.id, g]));
-    const selectedTop = selectTop(ranked, commitmentsById, goalsById, {
-      topN: profile.rank.topN,
-      goalSlots: profile.rank.goalSlots,
-    });
-    dayPlanIds = selectedTop.map((item) => item.commitmentId);
-    ctx.store.dayPlans.set(localDate, dayPlanIds);
-  }
+  const cached = refresh ? null : ctx.store.dayPlans.get(localDate);
 
   const result = buildToday({
     localDate,
@@ -71,11 +44,11 @@ function gatherToday(
     goals,
     sourceItems,
     syncStates,
-    dayPlanIds,
+    dayPlanIds: cached?.ids ?? null,
     refresh,
   });
 
-  if (!refresh && dayPlanIds != null && dayPlanIds.length !== result.effectiveIds.length) {
+  if (cached == null || cached.needsRepair || cached.ids.length !== result.effectiveIds.length) {
     ctx.store.dayPlans.set(localDate, result.effectiveIds);
   }
 

@@ -16,9 +16,16 @@ export function createDayPlansRepo(db: Db): DayPlansRepo {
     get(localDate) {
       const row = getRow.get<{ commitment_ids: string }>(localDate);
       if (!row) return null;
-      const parsed = JSON.parse(row.commitment_ids);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(row.commitment_ids);
+      } catch (error) {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+      }
       if (!Array.isArray(parsed)) return null;
-      return parsed as string[];
+      const ids = [...new Set(parsed.filter((id): id is string => typeof id === "string"))];
+      return { ids, needsRepair: ids.length !== parsed.length };
     },
     set(localDate, ids) {
       const now = new Date();

@@ -642,10 +642,12 @@ Repo methods are synchronous. Handlers validate foreign ids and throw `ApiError(
     waitingOn: CommitmentView[];                                                   // owed_to_me active, due asc (null last); wire view omits internal fields above
     progress: { done: number; total: number };
   }
-  interface DayPlansRepo { get(localDate: LocalDate): string[] | null; set(localDate: LocalDate, ids: string[]): void }
+  interface DayPlansRepo { get(localDate: LocalDate): { ids: string[]; needsRepair: boolean } | null; set(localDate: LocalDate, ids: string[]): void }
   ```
 - **Behaviour:**
   - On the first `today.get` for a date, store the `selectTop` ids in `day_plans`. Later calls reuse that list, marking items `done` when completed. New urgent items do *not* displace it, and only `today.refresh` re-selects.
+  - Both ops accept explicit dates from `0101-01-01` through `9998-12-31` inclusive (calendar arithmetic headroom), returning `400 invalid_input` before accessing the store outside that range. Omission still uses the current date in the display time zone.
+  - There is one stable row per accepted date. An unreadable plan is a cache miss; a salvageable list is repaired in place, keeping surviving IDs in their original order. There is no rolling date window, TTL, or eviction: valid distinct days persist. A tighter window or retention cap would change historical plan stability and requires a separate product decision.
   - `toTriage` is `0` in Phase 1: it counts proposed commitments with `createdBy` ≠ `import`.
   - `header.lastSyncAt` and `failingConnectors` come from `sync_state` (P1-12). `offline` connectors are listed with state `offline`, not as failures.
 
