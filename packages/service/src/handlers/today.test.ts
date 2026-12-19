@@ -415,6 +415,54 @@ describe("today API", () => {
     const hours = { start: "00:00", end: "02:00" };
     const utc = (time: string) => `${sunday}T${time}:00.000Z`;
 
+    it.each([
+      {
+        fragment: "45-second",
+        now: "2010-11-07T02:30:15.000Z",
+        blockIndex: 1,
+        start: utc("03:30"),
+        end: utc("03:31"),
+      },
+      {
+        fragment: "60-second",
+        now: utc("02:30"),
+        blockIndex: 0,
+        start: utc("02:30"),
+        end: utc("02:31"),
+      },
+    ])("places one minute within a free block with a $fragment early span", async (testCase) => {
+      const { now, blockIndex, start, end } = testCase;
+      const svc = await startTestService({ clock: { now: () => new Date(now) } });
+      const client = createClient({
+        transport: httpTransport(`http://127.0.0.1:${svc.port}`),
+        token: svc.token,
+      });
+      await client.call("settings.update", {
+        patch: { displayTimeZone: zone, workWeek: [0], workingHours: hours, minFocusMinutes: 1 },
+      });
+      const self = await client.call("people.create", personInput("Self"));
+      const commitment = await client.call(
+        "commitments.create",
+        commitmentInput({ title: "One minute", ownerId: self.id, effortMinutes: 1 }),
+      );
+
+      const { timeline } = await client.call(op, { localDate: sunday });
+      const { freeBlocks, placements, unplaced } = timeline.plan;
+      expect(timeline.meetings).toEqual([]);
+      expect(freeBlocks).toEqual([
+        { start: now, end: utc("02:31"), minutes: 1 },
+        { start: utc("03:30"), end: utc("05:30"), minutes: 120 },
+      ]);
+      expect.soft(placements).toEqual([{ commitmentId: commitment.id, blockIndex, start, end }]);
+      expect(unplaced).toEqual([]);
+      for (const placement of placements) {
+        const block = freeBlocks[placement.blockIndex];
+        if (!block) throw new Error("placement references a missing block");
+        expect(Date.parse(placement.start)).toBeGreaterThanOrEqual(Date.parse(block.start));
+        expect(Date.parse(placement.end)).toBeLessThanOrEqual(Date.parse(block.end));
+      }
+    });
+
     it("assigns a meeting wholly in the rollback gap to Saturday only", async () => {
       const start = utc("02:45");
       const end = utc("03:15");
