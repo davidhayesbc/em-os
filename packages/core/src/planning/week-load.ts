@@ -1,12 +1,6 @@
 import type { Commitment, LocalDate, Meeting } from "@emos/api-contract";
-import { addLocalDays, localWeekdayIndex, startOfLocalDay } from "../time/zoned.js";
-import {
-  type Interval,
-  isBusy,
-  localInstant,
-  mergeIntervals,
-  parseWallTime,
-} from "./free-blocks.js";
+import { addLocalDays, localWeekdayIndex } from "../time/zoned.js";
+import { type Interval, isBusy, mergeIntervals, workingWindow } from "./free-blocks.js";
 
 export interface DayLoad {
   date: LocalDate;
@@ -52,21 +46,10 @@ export function weekLoad(i: {
   const dates = workWeekDates(i.weekOf, i.workWeek);
   if (dates.length === 0) return [];
 
-  const workStart = parseWallTime(i.workingHours.start);
-  const workEnd = parseWallTime(i.workingHours.end);
-  if (workEnd <= workStart) {
-    throw new RangeError("Working hours end must be after start");
-  }
-
   const result: DayLoad[] = [];
   for (const date of dates) {
-    const workStartMs = localInstant(date, i.timeZone, workStart).getTime();
-    const workEndMs = localInstant(date, i.timeZone, workEnd).getTime();
+    const { start: workStartMs, end: workEndMs } = workingWindow(date, i.timeZone, i.workingHours);
     const workingMinutes = Math.round((workEndMs - workStartMs) / 60000);
-
-    const dayStartMs = startOfLocalDay(date, i.timeZone).getTime();
-    const nextDay = addLocalDays(date, 1);
-    const dayEndMs = startOfLocalDay(nextDay, i.timeZone).getTime();
 
     const busyIntervals: Interval[] = [];
     for (const meeting of i.meetings) {
@@ -81,12 +64,8 @@ export function weekLoad(i: {
         throw new RangeError("Meeting end before start");
       }
 
-      const startMs = Math.max(dayStartMs, startInstant.getTime());
-      const endMs = Math.min(dayEndMs, endInstant.getTime());
-      if (endMs <= startMs) continue;
-
-      const clippedStart = Math.max(startMs, workStartMs);
-      const clippedEnd = Math.min(endMs, workEndMs);
+      const clippedStart = Math.max(startInstant.getTime(), workStartMs);
+      const clippedEnd = Math.min(endInstant.getTime(), workEndMs);
       if (clippedEnd > clippedStart) {
         busyIntervals.push({ start: clippedStart, end: clippedEnd });
       }

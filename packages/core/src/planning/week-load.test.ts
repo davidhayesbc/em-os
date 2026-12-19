@@ -84,6 +84,18 @@ function workWeekParams(overrides: {
 }
 
 describe("weekLoad", () => {
+  it("reports zero capacity for a skipped workday", () => {
+    const date = "2011-12-30";
+    expect(
+      weekLoad({
+        ...workWeekParams({ weekOf: date, workWeek: [5] }),
+        timeZone: "Pacific/Apia",
+      }),
+    ).toEqual([
+      { date, workingMinutes: 0, meetingMinutes: 0, loadRatio: 0, overloaded: false, due: [] },
+    ]);
+  });
+
   it("marks a Thursday with six hours of meetings as overloaded", () => {
     const loads = weekLoad(
       workWeekParams({

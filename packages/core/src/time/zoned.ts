@@ -77,9 +77,17 @@ export function toLocalDate(instant: Date, timeZone: string): string {
  * entirely skipped date has the same boundary as the first date after the gap.
  */
 export function startOfLocalDay(localDate: string, timeZone: string): Date {
+  return localInstant(localDate, timeZone, 0);
+}
+
+/**
+ * Resolve a wall-clock minute to an instant. Use the earlier occurrence of a
+ * repeated minute, or the transition instant if the requested minute is skipped.
+ */
+export function localInstant(localDate: string, timeZone: string, minuteOfDay: number): Date {
   const { y, m, d } = parseLocalDate(localDate);
-  const wall = Date.UTC(y, m - 1, d);
-  // Midnight falls within a day of its UTC wall-time representation. Sample
+  const wall = Date.UTC(y, m - 1, d, Math.floor(minuteOfDay / 60), minuteOfDay % 60);
+  // The instant falls within a day of its UTC wall-time representation. Sample
   // both sides to get the offsets on either side of any nearby IANA transition.
   const dayMs = 86_400_000;
   const before = offsetMs(new Date(wall - dayMs), timeZone);
@@ -91,8 +99,8 @@ export function startOfLocalDay(localDate: string, timeZone: string): Date {
   if (earlier + offsetMs(new Date(earlier), timeZone) === wall) return new Date(earlier);
   if (later + offsetMs(new Date(later), timeZone) === wall) return new Date(later);
 
-  // Neither candidate is midnight: a forward jump brackets the day boundary.
-  // Find the jump itself, not the old-offset projection into the new day.
+  // Neither candidate matches: the wall time is in a forward jump's gap.
+  // Find the jump itself, not the old-offset projection past the transition.
   while (later - earlier > 1) {
     const mid = earlier + Math.floor((later - earlier) / 2);
     if (mid + offsetMs(new Date(mid), timeZone) >= wall) later = mid;

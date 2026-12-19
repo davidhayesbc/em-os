@@ -42,6 +42,19 @@ function ranked(commitmentId: string): RankedItem {
 }
 
 describe("freeBlocks", () => {
+  it("has no working time when both endpoints fall in the same gap", () => {
+    expect(
+      freeBlocks({
+        localDate: "2026-09-06",
+        timeZone: "America/Santiago",
+        workingHours: { start: "00:15", end: "00:45" },
+        meetings: [],
+        now: new Date("2026-09-05T12:00:00Z"),
+        minMinutes: 15,
+      }),
+    ).toEqual([]);
+  });
+
   it("finds free blocks between two meetings", () => {
     const localDate = "2026-10-20";
     const blocks = freeBlocks({

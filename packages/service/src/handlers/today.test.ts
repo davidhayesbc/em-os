@@ -69,15 +69,16 @@ function externalMeeting(start: string, end: string): ExternalMeeting {
 }
 
 async function todayClientWithMeeting(
-  meeting: ExternalMeeting,
+  meeting: ExternalMeeting | null,
   displayTimeZone: string,
   workWeek: number[],
+  workingHours = { start: "09:00", end: "17:00" },
 ) {
   const dataDir = tmpDir();
   const clock = { now: () => new Date(at) };
   const seedDb = openDb(dataLayout(dataDir).dbFile);
   try {
-    createMeetingsRepo(seedDb, clock).upsertExternal(meeting);
+    if (meeting) createMeetingsRepo(seedDb, clock).upsertExternal(meeting);
   } finally {
     seedDb.close();
   }
@@ -87,7 +88,7 @@ async function todayClientWithMeeting(
     token: svc.token,
   });
   await client.call("settings.update", {
-    patch: { displayTimeZone, workWeek, workingHours: { start: "09:00", end: "17:00" } },
+    patch: { displayTimeZone, workWeek, workingHours },
   });
   return client;
 }
@@ -353,6 +354,54 @@ describe("today API", () => {
         { date: saturday, meetingMinutes: 0 },
         { date: sunday, meetingMinutes: 180 },
       ]);
+    });
+  });
+
+  describe.each(todayOps)("%s working windows at civil-time transitions", (op) => {
+    it("has zero capacity on Apia's skipped Friday", async () => {
+      const date = "2011-12-30";
+      const client = await todayClientWithMeeting(null, "Pacific/Apia", [5]);
+      const result = await client.call(op, { localDate: date });
+
+      expect.soft(result.header.freeMinutes).toBe(0);
+      expect.soft(result.timeline.plan.freeBlocks).toEqual([]);
+      expect(result.weekLoad).toMatchObject([
+        { date, workingMinutes: 0, meetingMinutes: 0, loadRatio: 0, overloaded: false },
+      ]);
+    });
+
+    it("starts work at the first valid instant in Santiago", async () => {
+      const date = "2026-09-06";
+      const client = await todayClientWithMeeting(null, "America/Santiago", [0], {
+        start: "00:30",
+        end: "03:00",
+      });
+      const result = await client.call(op, { localDate: date });
+
+      expect.soft(result.header.freeMinutes).toBe(120);
+      expect
+        .soft(result.timeline.plan.freeBlocks)
+        .toEqual([{ start: `${date}T04:00:00.000Z`, end: `${date}T06:00:00.000Z`, minutes: 120 }]);
+      expect(result.weekLoad).toMatchObject([{ date, workingMinutes: 120, meetingMinutes: 0 }]);
+    });
+
+    it("counts the meeting in the first occurrence of Amman's repeated hour", async () => {
+      const date = "2021-10-29";
+      const start = "2021-10-28T21:15:00.000Z";
+      const end = "2021-10-28T21:45:00.000Z";
+      const client = await todayClientWithMeeting(externalMeeting(start, end), "Asia/Amman", [5], {
+        start: "00:00",
+        end: "02:00",
+      });
+      const result = await client.call(op, { localDate: date });
+
+      expect.soft(result.timeline.meetings).toMatchObject([{ start, end }]);
+      expect.soft(result.header).toMatchObject({ meetingCount: 1, freeMinutes: 150 });
+      expect.soft(result.timeline.plan.freeBlocks).toEqual([
+        { start: "2021-10-28T21:00:00.000Z", end: start, minutes: 15 },
+        { start: end, end: `${date}T00:00:00.000Z`, minutes: 135 },
+      ]);
+      expect(result.weekLoad).toMatchObject([{ date, workingMinutes: 180, meetingMinutes: 30 }]);
     });
   });
 

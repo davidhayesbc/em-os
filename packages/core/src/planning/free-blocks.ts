@@ -1,5 +1,5 @@
 import type { LocalDate, Meeting } from "@emos/api-contract";
-import { addLocalDays, startOfLocalDay, toLocalDate } from "../time/zoned.js";
+import { addLocalDays, localInstant, startOfLocalDay, toLocalDate } from "../time/zoned.js";
 
 export interface Block {
   start: string;
@@ -12,85 +12,6 @@ export interface Interval {
   end: number;
 }
 
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatterFor(timeZone: string): Intl.DateTimeFormat {
-  let f = formatters.get(timeZone);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-    formatters.set(timeZone, f);
-  }
-  return f;
-}
-
-interface WallClock {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-}
-
-function wallClock(instant: Date, timeZone: string): WallClock {
-  if (Number.isNaN(instant.getTime())) throw new RangeError("Invalid Date");
-  const out: WallClock = { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0 };
-  for (const p of formatterFor(timeZone).formatToParts(instant)) {
-    if (p.type in out) out[p.type as keyof WallClock] = Number(p.value);
-  }
-  return out;
-}
-
-/** Offset (local - UTC) in ms at the given instant, at whole-second resolution. */
-function offsetMs(instant: Date, timeZone: string): number {
-  const w = wallClock(instant, timeZone);
-  const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
-  return asUtc - Math.floor(instant.getTime() / 1000) * 1000;
-}
-
-const LOCAL_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-function parseLocalDate(localDate: string): { y: number; m: number; d: number } {
-  const match = LOCAL_DATE_RE.exec(localDate);
-  if (!match) throw new RangeError(`Invalid local date (expected YYYY-MM-DD): ${localDate}`);
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  const check = new Date(Date.UTC(y, m - 1, d));
-  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) {
-    throw new RangeError(`Invalid local date: ${localDate}`);
-  }
-  return { y, m, d };
-}
-
-/**
- * The first UTC instant on `localDate` in `timeZone` when the local wall clock reads
- * `minuteOfDay`. A time inside a DST gap resolves to the first valid instant after the gap.
- */
-export function localInstant(localDate: string, timeZone: string, minuteOfDay: number): Date {
-  const { y, m, d } = parseLocalDate(localDate);
-  const hour = Math.floor(minuteOfDay / 60);
-  const minute = minuteOfDay % 60;
-  const utcWall = Date.UTC(y, m - 1, d, hour, minute, 0, 0);
-
-  let instant = new Date(utcWall);
-  for (let i = 0; i < 6; i += 1) {
-    const next = new Date(utcWall - offsetMs(instant, timeZone));
-    if (next.getTime() === instant.getTime()) return next;
-    instant = next;
-  }
-  return instant;
-}
-
 export function parseWallTime(s: string): number {
   const match = /^(\d{1,2}):(\d{2})$/.exec(s);
   if (!match) throw new RangeError(`Invalid wall time (expected HH:MM): ${s}`);
@@ -100,6 +21,27 @@ export function parseWallTime(s: string): number {
     throw new RangeError(`Invalid wall time: ${s}`);
   }
   return h * 60 + min;
+}
+
+/** Physical working window intersected with the civil day. Empty windows have start === end. */
+export function workingWindow(
+  localDate: LocalDate,
+  timeZone: string,
+  hours: { start: string; end: string },
+): Interval {
+  const workStart = parseWallTime(hours.start);
+  const workEnd = parseWallTime(hours.end);
+  if (workEnd <= workStart) throw new RangeError("Working hours end must be after start");
+
+  const dayStart = startOfLocalDay(localDate, timeZone).getTime();
+  const dayEnd = startOfLocalDay(addLocalDays(localDate, 1), timeZone).getTime();
+  if (dayEnd <= dayStart) return { start: dayStart, end: dayStart };
+
+  const resolvedStart = localInstant(localDate, timeZone, workStart).getTime();
+  const resolvedEnd = localInstant(localDate, timeZone, workEnd).getTime();
+  const start = Math.min(dayEnd, Math.max(dayStart, resolvedStart));
+  const end = Math.max(start, Math.min(dayEnd, resolvedEnd));
+  return { start, end };
 }
 
 export function isBusy(meeting: Meeting): boolean {
@@ -138,20 +80,7 @@ export function freeBlocks(i: {
   minMinutes: number;
 }): Block[] {
   const zone = i.timeZone;
-  const dayStart = startOfLocalDay(i.localDate, zone);
-  const nextDay = addLocalDays(i.localDate, 1);
-  const dayEnd = startOfLocalDay(nextDay, zone);
-
-  const workStart = parseWallTime(i.workingHours.start);
-  const workEnd = parseWallTime(i.workingHours.end);
-  if (workEnd <= workStart) {
-    throw new RangeError("Working hours end must be after start");
-  }
-
-  // Working-window boundaries as real UTC instants, not wall-minute subtraction,
-  // so spring-forward/fall-back days keep the correct physical duration.
-  const workStartMs = localInstant(i.localDate, zone, workStart).getTime();
-  const workEndMs = localInstant(i.localDate, zone, workEnd).getTime();
+  const { start: workStartMs, end: workEndMs } = workingWindow(i.localDate, zone, i.workingHours);
 
   const busyIntervals: Interval[] = [];
   for (const meeting of i.meetings) {
@@ -166,13 +95,8 @@ export function freeBlocks(i: {
       throw new RangeError("Meeting end before start");
     }
 
-    // Clip the meeting to the physical local day and the working window.
-    const startMs = Math.max(dayStart.getTime(), startInstant.getTime());
-    const endMs = Math.min(dayEnd.getTime(), endInstant.getTime());
-    if (endMs <= startMs) continue;
-
-    const clippedStart = Math.max(startMs, workStartMs);
-    const clippedEnd = Math.min(endMs, workEndMs);
+    const clippedStart = Math.max(startInstant.getTime(), workStartMs);
+    const clippedEnd = Math.min(endInstant.getTime(), workEndMs);
     if (clippedEnd > clippedStart) {
       busyIntervals.push({ start: clippedStart, end: clippedEnd });
     }
