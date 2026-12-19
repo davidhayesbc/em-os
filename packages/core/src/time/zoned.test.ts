@@ -42,6 +42,28 @@ describe("startOfLocalDay", () => {
     expect(startOfLocalDay("2026-10-20", "UTC").toISOString()).toBe("2026-10-20T00:00:00.000Z");
   });
 
+  it("starts at the first valid instant when Santiago skips midnight", () => {
+    const zone = "America/Santiago";
+    const start = startOfLocalDay("2026-09-06", zone);
+    expect(start.toISOString()).toBe("2026-09-06T04:00:00.000Z");
+    expect(toLocalDate(new Date(start.getTime() - 1), zone)).toBe("2026-09-05");
+    expect(toLocalDate(start, zone)).toBe("2026-09-06");
+    expect(localMinutes(start, zone)).toBe(60);
+  });
+
+  it("uses the first occurrence when Havana repeats midnight", () => {
+    expect(startOfLocalDay("2026-11-01", "America/Havana").toISOString()).toBe(
+      "2026-11-01T04:00:00.000Z",
+    );
+  });
+
+  it("gives an entirely skipped date the same boundary as the next day", () => {
+    const zone = "Pacific/Apia";
+    const start = startOfLocalDay("2011-12-30", zone);
+    expect(start.toISOString()).toBe("2011-12-30T10:00:00.000Z");
+    expect(start).toEqual(startOfLocalDay("2011-12-31", zone));
+  });
+
   it("round-trips through toLocalDate / localMinutes", () => {
     const start = startOfLocalDay("2026-11-01", LA);
     expect(toLocalDate(start, LA)).toBe("2026-11-01");

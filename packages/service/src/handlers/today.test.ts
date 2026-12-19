@@ -320,6 +320,42 @@ describe("today API", () => {
     expect(wednesdayResult.header).toMatchObject({ meetingCount: 1, freeMinutes: 300 });
   });
 
+  describe.each(todayOps)("%s at Santiago's skipped midnight", (op) => {
+    const saturday = "2026-09-05";
+    const sunday = "2026-09-06";
+    const boundary = `${sunday}T04:00:00.000Z`;
+    const zone = "America/Santiago";
+
+    it("excludes a previous-day meeting ending exactly at the day start", async () => {
+      const client = await todayClientWithMeeting(
+        externalMeeting(`${sunday}T02:45:00.000Z`, boundary),
+        zone,
+        [0],
+      );
+      const result = await client.call(op, { localDate: sunday });
+      expect.soft(result.header.meetingCount).toBe(0);
+      expect(result.timeline.meetings).toEqual([]);
+    });
+
+    it("includes a meeting crossing the actual boundary on both days", async () => {
+      // 23:30 Saturday in Santiago, after the old, incorrect 03:00Z cutoff.
+      const start = `${sunday}T03:30:00.000Z`;
+      const end = `${sunday}T15:00:00.000Z`; // noon Sunday in Santiago
+      const client = await todayClientWithMeeting(externalMeeting(start, end), zone, [6, 0]);
+
+      const saturdayResult = await client.call(op, { localDate: saturday });
+      expect.soft(saturdayResult.header.meetingCount).toBe(1);
+      expect.soft(saturdayResult.timeline.meetings).toMatchObject([{ start, end }]);
+      const sundayResult = await client.call(op, { localDate: sunday });
+      expect(sundayResult.header).toMatchObject({ meetingCount: 1, freeMinutes: 300 });
+      expect(sundayResult.timeline.meetings).toMatchObject([{ start, end }]);
+      expect(saturdayResult.weekLoad).toMatchObject([
+        { date: saturday, meetingMinutes: 0 },
+        { date: sunday, meetingMinutes: 180 },
+      ]);
+    });
+  });
+
   describe.each(todayOps)("%s day plan recovery", (op) => {
     it.each(["malformed", "non-array", "mixed/stale", "duplicate"] as const)(
       "replaces a %s plan in place",

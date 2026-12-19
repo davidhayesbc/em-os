@@ -45,8 +45,11 @@ const pad = (n: number, width = 2): string => String(n).padStart(width, "0");
 /** Offset (local - UTC) in ms at the given instant, at whole-second resolution. */
 function offsetMs(instant: Date, timeZone: string): number {
   const w = wallClock(instant, timeZone);
-  const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
-  return asUtc - Math.floor(instant.getTime() / 1000) * 1000;
+  // setUTCFullYear avoids Date.UTC interpreting local years 0–99 as 1900–1999.
+  const asUtc = new Date(0);
+  asUtc.setUTCFullYear(w.year, w.month - 1, w.day);
+  asUtc.setUTCHours(w.hour, w.minute, w.second);
+  return asUtc.getTime() - Math.floor(instant.getTime() / 1000) * 1000;
 }
 
 function parseLocalDate(localDate: string): { y: number; m: number; d: number } {
@@ -69,18 +72,33 @@ export function toLocalDate(instant: Date, timeZone: string): string {
 }
 
 /**
- * The UTC instant of local midnight on `localDate` in `timeZone`.
- *
- * Two-pass offset correction: guess the offset at UTC midnight, apply it, then
- * re-read the offset at the corrected instant (it may differ across a DST edge)
- * and apply that. Assumes midnight exists in the zone; if a zone skips
- * midnight on a DST day the result is the first valid instant after the gap.
+ * The first instant of the local date in `timeZone`. If midnight repeats, use
+ * the earlier occurrence; if it is skipped, use the transition instant. An
+ * entirely skipped date has the same boundary as the first date after the gap.
  */
 export function startOfLocalDay(localDate: string, timeZone: string): Date {
   const { y, m, d } = parseLocalDate(localDate);
   const wall = Date.UTC(y, m - 1, d);
-  const firstGuess = wall - offsetMs(new Date(wall), timeZone);
-  return new Date(wall - offsetMs(new Date(firstGuess), timeZone));
+  // Midnight falls within a day of its UTC wall-time representation. Sample
+  // both sides to get the offsets on either side of any nearby IANA transition.
+  const dayMs = 86_400_000;
+  const before = offsetMs(new Date(wall - dayMs), timeZone);
+  const after = offsetMs(new Date(wall + dayMs), timeZone);
+  if (before === after) return new Date(wall - before);
+
+  let earlier = wall - Math.max(before, after);
+  let later = wall - Math.min(before, after);
+  if (earlier + offsetMs(new Date(earlier), timeZone) === wall) return new Date(earlier);
+  if (later + offsetMs(new Date(later), timeZone) === wall) return new Date(later);
+
+  // Neither candidate is midnight: a forward jump brackets the day boundary.
+  // Find the jump itself, not the old-offset projection into the new day.
+  while (later - earlier > 1) {
+    const mid = earlier + Math.floor((later - earlier) / 2);
+    if (mid + offsetMs(new Date(mid), timeZone) >= wall) later = mid;
+    else earlier = mid;
+  }
+  return new Date(later);
 }
 
 /** Add (or subtract) whole calendar days to a `YYYY-MM-DD` date. Zone-independent. */
