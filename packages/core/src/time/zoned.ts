@@ -2,6 +2,7 @@
 // A "local date" is a `YYYY-MM-DD` string interpreted in an IANA time zone.
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
+const dayMs = 86_400_000;
 
 /** Throws `RangeError` for an unknown time zone (Intl's behaviour). */
 function formatterFor(timeZone: string): Intl.DateTimeFormat {
@@ -89,7 +90,6 @@ export function localInstant(localDate: string, timeZone: string, minuteOfDay: n
   const wall = Date.UTC(y, m - 1, d, Math.floor(minuteOfDay / 60), minuteOfDay % 60);
   // The instant falls within a day of its UTC wall-time representation. Sample
   // both sides to get the offsets on either side of any nearby IANA transition.
-  const dayMs = 86_400_000;
   const before = offsetMs(new Date(wall - dayMs), timeZone);
   const after = offsetMs(new Date(wall + dayMs), timeZone);
   if (before === after) return new Date(wall - before);
@@ -107,6 +107,55 @@ export function localInstant(localDate: string, timeZone: string, minuteOfDay: n
     else earlier = mid;
   }
   return new Date(later);
+}
+
+/** Half-open interval in epoch milliseconds. */
+export interface InstantSpan {
+  start: number;
+  end: number;
+}
+
+/** All instants belonging to a civil date, as sorted, disjoint half-open spans. */
+export function localDaySpans(localDate: string, timeZone: string): InstantSpan[] {
+  const { y, m, d } = parseLocalDate(localDate);
+  const wallStart = Date.UTC(y, m - 1, d);
+  const wallEnd = wallStart + dayMs;
+  // IANA offsets are smaller than a day in magnitude. Find constant-offset
+  // eras in the padded UTC range and intersect each with the projected date.
+  let eraStart = wallStart - dayMs;
+  const limit = wallEnd + dayMs;
+  let offset = offsetMs(new Date(eraStart), timeZone);
+  const spans: InstantSpan[] = [];
+
+  const appendEra = (eraEnd: number) => {
+    const start = Math.max(eraStart, wallStart - offset);
+    const end = Math.min(eraEnd, wallEnd - offset);
+    if (start >= end) return;
+    const last = spans.at(-1);
+    if (last?.end === start) last.end = end;
+    else spans.push({ start, end });
+  };
+
+  // Intl cannot enumerate transitions. Six-hour samples bracket individual
+  // IANA transitions (which are spaced farther apart); bisect to the actual
+  // instant instead of rounding to a sample or wall-clock minute.
+  const step = dayMs / 4;
+  for (let sample = eraStart + step; sample <= limit; sample += step) {
+    const nextOffset = offsetMs(new Date(sample), timeZone);
+    if (nextOffset === offset) continue;
+    let lo = sample - step;
+    let hi = sample;
+    while (hi - lo > 1) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (offsetMs(new Date(mid), timeZone) === offset) lo = mid;
+      else hi = mid;
+    }
+    appendEra(hi);
+    eraStart = hi;
+    offset = nextOffset;
+  }
+  appendEra(limit);
+  return spans;
 }
 
 /** Add (or subtract) whole calendar days to a `YYYY-MM-DD` date. Zone-independent. */

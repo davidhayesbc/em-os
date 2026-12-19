@@ -69,7 +69,7 @@ function externalMeeting(start: string, end: string): ExternalMeeting {
 }
 
 async function todayClientWithMeeting(
-  meeting: ExternalMeeting | null,
+  meeting: ExternalMeeting | ExternalMeeting[] | null,
   displayTimeZone: string,
   workWeek: number[],
   workingHours = { start: "09:00", end: "17:00" },
@@ -78,7 +78,10 @@ async function todayClientWithMeeting(
   const clock = { now: () => new Date(at) };
   const seedDb = openDb(dataLayout(dataDir).dbFile);
   try {
-    if (meeting) createMeetingsRepo(seedDb, clock).upsertExternal(meeting);
+    const repo = createMeetingsRepo(seedDb, clock);
+    for (const entry of Array.isArray(meeting) ? meeting : meeting ? [meeting] : []) {
+      repo.upsertExternal(entry);
+    }
   } finally {
     seedDb.close();
   }
@@ -402,6 +405,65 @@ describe("today API", () => {
         { start: end, end: `${date}T00:00:00.000Z`, minutes: 135 },
       ]);
       expect(result.weekLoad).toMatchObject([{ date, workingMinutes: 180, meetingMinutes: 30 }]);
+    });
+  });
+
+  describe.each(todayOps)("%s across St. John's midnight rollback", (op) => {
+    const saturday = "2010-11-06";
+    const sunday = "2010-11-07";
+    const zone = "America/St_Johns";
+    const hours = { start: "00:00", end: "02:00" };
+    const utc = (time: string) => `${sunday}T${time}:00.000Z`;
+
+    it("assigns a meeting wholly in the rollback gap to Saturday only", async () => {
+      const start = utc("02:45");
+      const end = utc("03:15");
+      const client = await todayClientWithMeeting(externalMeeting(start, end), zone, [0], hours);
+      const sat = await client.call(op, { localDate: saturday });
+      const sun = await client.call(op, { localDate: sunday });
+
+      expect.soft(sat.header.meetingCount).toBe(1);
+      expect.soft(sat.timeline.meetings).toMatchObject([{ start, end }]);
+      expect.soft(sun.header).toMatchObject({ meetingCount: 0, freeMinutes: 120 });
+      expect.soft(sun.timeline.meetings).toEqual([]);
+      expect
+        .soft(sun.timeline.plan.freeBlocks)
+        .toEqual([{ start: utc("03:30"), end: utc("05:30"), minutes: 120 }]);
+      expect(sun.weekLoad).toMatchObject([
+        { date: sunday, meetingMinutes: 0, workingMinutes: 121 },
+      ]);
+    });
+
+    it("deduplicates a crossing and treats split-span endpoints as half-open", async () => {
+      const crossing = externalMeeting(utc("02:29"), utc("03:45"));
+      const firstSunday = externalMeeting(utc("02:30"), utc("02:31"));
+      const backOnSaturday = externalMeeting(utc("02:31"), utc("03:30"));
+      const secondSunday = externalMeeting(utc("03:30"), utc("04:00"));
+      const client = await todayClientWithMeeting(
+        [crossing, firstSunday, backOnSaturday, secondSunday],
+        zone,
+        [6, 0],
+        hours,
+      );
+      const sat = await client.call(op, { localDate: saturday });
+      const sun = await client.call(op, { localDate: sunday });
+      const bounds = ({ start, end }: ExternalMeeting) => ({ start, end });
+
+      expect.soft(sat.header.meetingCount).toBe(2);
+      expect.soft(sat.timeline.meetings).toMatchObject([crossing, backOnSaturday].map(bounds));
+      expect.soft(sun.header).toMatchObject({ meetingCount: 3, freeMinutes: 90 });
+      expect
+        .soft(sun.timeline.meetings)
+        .toMatchObject([crossing, firstSunday, secondSunday].map(bounds));
+      expect
+        .soft(sun.timeline.plan.freeBlocks)
+        .toEqual([{ start: utc("04:00"), end: utc("05:30"), minutes: 90 }]);
+      // Saturday's independently queried Week Load includes Sunday without leaking
+      // Sunday-only meetings into Saturday's timeline or its own load bar.
+      expect(sat.weekLoad).toMatchObject([
+        { date: saturday, meetingMinutes: 0, workingMinutes: 120 },
+        { date: sunday, meetingMinutes: 31, workingMinutes: 121 },
+      ]);
     });
   });
 

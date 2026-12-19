@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   addLocalDays,
+  localDaySpans,
+  localInstant,
   localMinutes,
   localWeekdayIndex,
   startOfLocalDay,
@@ -8,6 +10,45 @@ import {
 } from "./zoned.js";
 
 const LA = "America/Los_Angeles";
+
+describe("localDaySpans", () => {
+  it.each([
+    [
+      "2010-11-06",
+      [
+        ["2010-11-06T02:30:00Z", "2010-11-07T02:30:00Z"],
+        ["2010-11-07T02:31:00Z", "2010-11-07T03:30:00Z"],
+      ],
+    ],
+    [
+      "2010-11-07",
+      [
+        ["2010-11-07T02:30:00Z", "2010-11-07T02:31:00Z"],
+        ["2010-11-07T03:30:00Z", "2010-11-08T03:30:00Z"],
+      ],
+    ],
+  ] as const)("returns both physical spans of %s across the midnight rollback", (date, spans) => {
+    expect(localDaySpans(date, "America/St_Johns")).toEqual(
+      spans.map(([start, end]) => ({ start: Date.parse(start), end: Date.parse(end) })),
+    );
+  });
+
+  it("keeps a repeated wall-time endpoint on its earlier occurrence", () => {
+    expect(localInstant("2010-11-07", "America/St_Johns", 0).toISOString()).toBe(
+      "2010-11-07T02:30:00.000Z",
+    );
+  });
+
+  it("merges adjacent physical portions of a date that repeats midnight in place", () => {
+    expect(localDaySpans("2026-11-01", "America/Havana")).toEqual([
+      { start: Date.parse("2026-11-01T04:00:00Z"), end: Date.parse("2026-11-02T05:00:00Z") },
+    ]);
+  });
+
+  it("returns no spans for a skipped date", () => {
+    expect(localDaySpans("2011-12-30", "Pacific/Apia")).toEqual([]);
+  });
+});
 
 describe("startOfLocalDay", () => {
   it("start of day across US DST fall-back", () => {

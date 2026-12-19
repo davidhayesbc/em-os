@@ -84,6 +84,21 @@ function workWeekParams(overrides: {
 }
 
 describe("weekLoad", () => {
+  it("counts only the working portions of one meeting spanning a split date", () => {
+    const date = "2010-11-07";
+    expect(
+      weekLoad({
+        ...workWeekParams({
+          weekOf: date,
+          workWeek: [0],
+          workingHours: { start: "00:00", end: "02:00" },
+          meetings: [meeting({ start: `${date}T02:29:00Z`, end: `${date}T03:45:00Z` })],
+        }),
+        timeZone: "America/St_Johns",
+      }),
+    ).toMatchObject([{ date, meetingMinutes: 16, workingMinutes: 121 }]);
+  });
+
   it("reports zero capacity for a skipped workday", () => {
     const date = "2011-12-30";
     expect(

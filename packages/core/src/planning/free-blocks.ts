@@ -1,5 +1,5 @@
 import type { LocalDate, Meeting } from "@emos/api-contract";
-import { addLocalDays, localInstant, startOfLocalDay, toLocalDate } from "../time/zoned.js";
+import { type InstantSpan, localDaySpans, localInstant, toLocalDate } from "../time/zoned.js";
 
 export interface Block {
   start: string;
@@ -7,10 +7,7 @@ export interface Block {
   minutes: number;
 }
 
-export interface Interval {
-  start: number;
-  end: number;
-}
+export type Interval = InstantSpan;
 
 export function parseWallTime(s: string): number {
   const match = /^(\d{1,2}):(\d{2})$/.exec(s);
@@ -23,25 +20,22 @@ export function parseWallTime(s: string): number {
   return h * 60 + min;
 }
 
-/** Physical working window intersected with the civil day. Empty windows have start === end. */
-export function workingWindow(
+/** Resolve wall-clock endpoints, then retain only instants on this civil date. */
+export function workingWindows(
   localDate: LocalDate,
   timeZone: string,
   hours: { start: string; end: string },
-): Interval {
+): Interval[] {
   const workStart = parseWallTime(hours.start);
   const workEnd = parseWallTime(hours.end);
   if (workEnd <= workStart) throw new RangeError("Working hours end must be after start");
 
-  const dayStart = startOfLocalDay(localDate, timeZone).getTime();
-  const dayEnd = startOfLocalDay(addLocalDays(localDate, 1), timeZone).getTime();
-  if (dayEnd <= dayStart) return { start: dayStart, end: dayStart };
-
-  const resolvedStart = localInstant(localDate, timeZone, workStart).getTime();
-  const resolvedEnd = localInstant(localDate, timeZone, workEnd).getTime();
-  const start = Math.min(dayEnd, Math.max(dayStart, resolvedStart));
-  const end = Math.max(start, Math.min(dayEnd, resolvedEnd));
-  return { start, end };
+  const spans = localDaySpans(localDate, timeZone);
+  if (spans.length === 0) return [];
+  return clipIntervals(spans, {
+    start: localInstant(localDate, timeZone, workStart).getTime(),
+    end: localInstant(localDate, timeZone, workEnd).getTime(),
+  });
 }
 
 export function isBusy(meeting: Meeting): boolean {
@@ -71,6 +65,31 @@ export function mergeIntervals(intervals: Interval[]): Interval[] {
   return merged;
 }
 
+export function clipIntervals(intervals: readonly Interval[], window: Interval): Interval[] {
+  const clipped: Interval[] = [];
+  for (const interval of intervals) {
+    const start = Math.max(interval.start, window.start);
+    const end = Math.min(interval.end, window.end);
+    if (start < end) clipped.push({ start, end });
+  }
+  return clipped;
+}
+
+export function busyIntervals(meetings: readonly Meeting[]): Interval[] {
+  const busy: Interval[] = [];
+  for (const meeting of meetings) {
+    if (!isBusy(meeting)) continue;
+    const start = Date.parse(meeting.start);
+    const end = Date.parse(meeting.end);
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      throw new RangeError("Invalid meeting start/end");
+    }
+    if (end < start) throw new RangeError("Meeting end before start");
+    if (start < end) busy.push({ start, end });
+  }
+  return mergeIntervals(busy);
+}
+
 export function freeBlocks(i: {
   localDate: LocalDate;
   timeZone: string;
@@ -79,69 +98,24 @@ export function freeBlocks(i: {
   now: Date;
   minMinutes: number;
 }): Block[] {
-  const zone = i.timeZone;
-  const { start: workStartMs, end: workEndMs } = workingWindow(i.localDate, zone, i.workingHours);
-
-  const busyIntervals: Interval[] = [];
-  for (const meeting of i.meetings) {
-    if (!isBusy(meeting)) continue;
-
-    const startInstant = new Date(meeting.start);
-    const endInstant = new Date(meeting.end);
-    if (Number.isNaN(startInstant.getTime()) || Number.isNaN(endInstant.getTime())) {
-      throw new RangeError("Invalid meeting start/end");
-    }
-    if (endInstant.getTime() < startInstant.getTime()) {
-      throw new RangeError("Meeting end before start");
-    }
-
-    const clippedStart = Math.max(startInstant.getTime(), workStartMs);
-    const clippedEnd = Math.min(endInstant.getTime(), workEndMs);
-    if (clippedEnd > clippedStart) {
-      busyIntervals.push({ start: clippedStart, end: clippedEnd });
-    }
-  }
-
-  const merged = mergeIntervals(busyIntervals);
-
-  const isToday = i.localDate === toLocalDate(i.now, zone);
-  const nowMs = isToday ? i.now.getTime() : Number.NEGATIVE_INFINITY;
-
+  const windows = workingWindows(i.localDate, i.timeZone, i.workingHours);
+  const busy = busyIntervals(i.meetings);
+  const nowMs =
+    i.localDate === toLocalDate(i.now, i.timeZone) ? i.now.getTime() : Number.NEGATIVE_INFINITY;
   const free: Block[] = [];
-  let cursor = workStartMs;
-  for (const busy of merged) {
-    if (busy.start > cursor) {
-      let blockStart = cursor;
-      if (isToday && nowMs > blockStart) {
-        blockStart = nowMs;
-      }
-      const blockEnd = busy.start;
-      const minutes = Math.round((blockEnd - blockStart) / 60000);
-      if (minutes >= i.minMinutes) {
-        free.push({
-          start: new Date(blockStart).toISOString(),
-          end: new Date(blockEnd).toISOString(),
-          minutes,
-        });
-      }
+  const appendFree = (start: number, end: number) => {
+    if (start >= end) return;
+    const minutes = Math.round((end - start) / 60000);
+    if (minutes < i.minMinutes) return;
+    free.push({ start: new Date(start).toISOString(), end: new Date(end).toISOString(), minutes });
+  };
+  for (const window of windows) {
+    let cursor = Math.max(nowMs, window.start);
+    for (const interval of clipIntervals(busy, window)) {
+      appendFree(cursor, interval.start);
+      cursor = Math.max(cursor, interval.end);
     }
-    cursor = Math.max(cursor, busy.end);
+    appendFree(cursor, window.end);
   }
-  if (cursor < workEndMs) {
-    let blockStart = cursor;
-    if (isToday && nowMs > blockStart) {
-      blockStart = nowMs;
-    }
-    const blockEnd = workEndMs;
-    const minutes = Math.round((blockEnd - blockStart) / 60000);
-    if (minutes >= i.minMinutes) {
-      free.push({
-        start: new Date(blockStart).toISOString(),
-        end: new Date(blockEnd).toISOString(),
-        minutes,
-      });
-    }
-  }
-
   return free;
 }

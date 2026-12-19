@@ -1,6 +1,6 @@
 import type { Commitment, LocalDate, Meeting } from "@emos/api-contract";
 import { addLocalDays, localWeekdayIndex } from "../time/zoned.js";
-import { type Interval, isBusy, mergeIntervals, workingWindow } from "./free-blocks.js";
+import { busyIntervals, clipIntervals, workingWindows } from "./free-blocks.js";
 
 export interface DayLoad {
   date: LocalDate;
@@ -47,35 +47,16 @@ export function weekLoad(i: {
   if (dates.length === 0) return [];
 
   const result: DayLoad[] = [];
+  const busy = busyIntervals(i.meetings);
   for (const date of dates) {
-    const { start: workStartMs, end: workEndMs } = workingWindow(date, i.timeZone, i.workingHours);
-    const workingMinutes = Math.round((workEndMs - workStartMs) / 60000);
-
-    const busyIntervals: Interval[] = [];
-    for (const meeting of i.meetings) {
-      if (!isBusy(meeting)) continue;
-
-      const startInstant = new Date(meeting.start);
-      const endInstant = new Date(meeting.end);
-      if (Number.isNaN(startInstant.getTime()) || Number.isNaN(endInstant.getTime())) {
-        throw new RangeError("Invalid meeting start/end");
-      }
-      if (endInstant.getTime() < startInstant.getTime()) {
-        throw new RangeError("Meeting end before start");
-      }
-
-      const clippedStart = Math.max(startInstant.getTime(), workStartMs);
-      const clippedEnd = Math.min(endInstant.getTime(), workEndMs);
-      if (clippedEnd > clippedStart) {
-        busyIntervals.push({ start: clippedStart, end: clippedEnd });
-      }
-    }
-
-    const merged = mergeIntervals(busyIntervals);
-    const meetingMinutes = merged.reduce(
+    const windows = workingWindows(date, i.timeZone, i.workingHours);
+    const workingMinutes = windows.reduce(
       (sum, interval) => sum + Math.round((interval.end - interval.start) / 60000),
       0,
     );
+    const meetingMinutes = windows
+      .flatMap((window) => clipIntervals(busy, window))
+      .reduce((sum, interval) => sum + Math.round((interval.end - interval.start) / 60000), 0);
 
     const loadRatio = workingMinutes === 0 ? 0 : meetingMinutes / workingMinutes;
     const overloaded = loadRatio >= 0.75;

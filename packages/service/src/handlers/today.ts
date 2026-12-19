@@ -1,12 +1,26 @@
+import type { Meeting } from "@emos/api-contract";
 import {
-  addLocalDays,
   buildToday,
+  type InstantSpan,
+  localDaySpans,
+  type MeetingsRepo,
+  mergeIntervals,
   type SyncState,
-  startOfLocalDay,
   toLocalDate,
   workWeekDates,
 } from "@emos/core";
 import type { Handler } from "../context.js";
+
+function listOverlappingMeetings(repo: MeetingsRepo, spans: readonly InstantSpan[]): Meeting[] {
+  const byId = new Map<string, Meeting>();
+  for (const { start, end } of spans) {
+    const meetings = repo.listRange(new Date(start).toISOString(), new Date(end).toISOString(), {
+      mode: "overlap",
+    });
+    for (const meeting of meetings) byId.set(meeting.id, meeting);
+  }
+  return [...byId.values()];
+}
 
 function gatherToday(
   ctx: Parameters<Handler<"today.get">>[0],
@@ -18,22 +32,16 @@ function gatherToday(
   const now = ctx.clock.now();
   const localDate = input.localDate ?? toLocalDate(now, timeZone);
 
-  const dayStart = startOfLocalDay(localDate, timeZone).toISOString();
-  const dayEnd = startOfLocalDay(addLocalDays(localDate, 1), timeZone).toISOString();
-
-  const meetings = ctx.store.meetings.listRange(dayStart, dayEnd, { mode: "overlap" });
-  // Week Load displays configured days in profile order, not necessarily date order.
-  const weekDates = workWeekDates(localDate, profile.workWeek).sort();
-  const firstWorkDate = weekDates[0];
-  const lastWorkDate = weekDates.at(-1);
-  const weekMeetings =
-    firstWorkDate != null && lastWorkDate != null
-      ? ctx.store.meetings.listRange(
-          startOfLocalDay(firstWorkDate, timeZone).toISOString(),
-          startOfLocalDay(addLocalDays(lastWorkDate, 1), timeZone).toISOString(),
-          { mode: "overlap" },
-        )
-      : [];
+  const daySpans = localDaySpans(localDate, timeZone);
+  const meetings = listOverlappingMeetings(ctx.store.meetings, daySpans);
+  // Query the configured dates independently of the displayed day's schedule.
+  // Coalesce adjacent spans to avoid extra queries in a contiguous workweek.
+  const weekSpans = mergeIntervals(
+    workWeekDates(localDate, profile.workWeek).flatMap((date) =>
+      date === localDate ? daySpans : localDaySpans(date, timeZone),
+    ),
+  );
+  const weekMeetings = listOverlappingMeetings(ctx.store.meetings, weekSpans);
   const commitments = ctx.store.commitments.list({});
   const goals = ctx.store.goals.list();
 
