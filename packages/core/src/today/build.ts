@@ -17,8 +17,10 @@ export interface BuildTodayInput {
     defaultEffortMinutes: number;
   };
   commitments: Commitment[];
-  /** Meetings for the requested day's ranking, planner, header and timeline. */
+  /** Meetings overlapping the requested day, for the planner, header and timeline. */
   meetings: Meeting[];
+  /** Meetings linked to commitments, regardless of the displayed day or workweek. */
+  rankingMeetings: Meeting[];
   /** Meetings for the configured workweek's load bars. */
   weekMeetings: Meeting[];
   goals: Goal[];
@@ -48,7 +50,7 @@ export function buildToday(input: BuildTodayInput): Today & { effectiveIds: stri
     now,
     timeZone,
     commitments,
-    meetings,
+    meetings: input.rankingMeetings,
     goals,
     sourceItems,
     config: profile.rank,

@@ -188,6 +188,7 @@ function main() {
         profile,
         commitments,
         meetings,
+        rankingMeetings: [],
         weekMeetings: meetings,
         goals: [],
         sourceItems: [],

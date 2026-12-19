@@ -43,6 +43,14 @@ function gatherToday(
   );
   const weekMeetings = listOverlappingMeetings(ctx.store.meetings, weekSpans);
   const commitments = ctx.store.commitments.list({});
+  // Rank evaluates linked meetings against its elapsed-time window, not a civil day or workweek.
+  const meetingIds = new Set(commitments.map((c) => c.meetingId));
+  const rankingMeetings: Meeting[] = [];
+  for (const id of meetingIds) {
+    if (id == null) continue;
+    const meeting = ctx.store.meetings.get(id);
+    if (meeting != null) rankingMeetings.push(meeting);
+  }
   const goals = ctx.store.goals.list();
 
   const ticketIds = commitments.map((c) => c.ticketId).filter((id): id is string => id != null);
@@ -68,6 +76,7 @@ function gatherToday(
     },
     commitments,
     meetings,
+    rankingMeetings,
     weekMeetings,
     goals,
     sourceItems,

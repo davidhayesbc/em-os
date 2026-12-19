@@ -127,6 +127,78 @@ function commitmentInput(overrides: Partial<NewCommitment> & { title: string }):
 }
 
 describe("today API", () => {
+  describe.each(todayOps)("%s meeting ranking", (op) => {
+    it.each([
+      { label: "next workday", workWeek: [1, 2, 3, 4, 5], hours: 24, boosted: true, busy: 30 },
+      {
+        label: "outside the workweek",
+        workWeek: [1, 3, 5],
+        hours: 24,
+        boosted: true,
+        busy: undefined,
+      },
+      { label: "at the inclusive endpoint", workWeek: [1, 2], hours: 17, boosted: true, busy: 30 },
+      {
+        label: "just beyond the window",
+        workWeek: [1, 2],
+        hours: 16.99999,
+        boosted: false,
+        busy: 30,
+      },
+      { label: "with a negative window", workWeek: [1, 2], hours: -1, boosted: false, busy: 30 },
+      {
+        label: "with a window larger than Date can represent",
+        workWeek: [1, 2],
+        hours: 1e20,
+        boosted: true,
+        busy: 30,
+      },
+    ])(
+      "ranks a linked next-day meeting $label independently of the calendar",
+      async ({ workWeek, hours, boosted, busy }) => {
+        const dataDir = tmpDir();
+        const clock = { now: () => new Date("2026-10-19T16:00:00.000Z") };
+        const db = openDb(dataLayout(dataDir).dbFile);
+        let prepId: string;
+        let regularId: string;
+        try {
+          const ownerId = createPeopleRepo(db, clock).create(personInput("Self")).id;
+          const { meeting } = createMeetingsRepo(db, clock).upsertExternal(
+            externalMeeting("2026-10-20T09:00:00.000Z", "2026-10-20T09:30:00.000Z"),
+          );
+          const commitments = createCommitmentsRepo(db, clock);
+          prepId = commitments.create(
+            commitmentInput({ title: "Prepare for tomorrow", ownerId, meetingId: meeting.id }),
+          ).id;
+          regularId = commitments.create(
+            commitmentInput({ title: "Ordinary p1 task", ownerId, priority: 1 }),
+          ).id;
+        } finally {
+          db.close();
+        }
+
+        const svc = await startTestService({ dataDir, clock });
+        const client = createClient({
+          transport: httpTransport(`http://127.0.0.1:${svc.port}`),
+          token: svc.token,
+        });
+        await client.call("settings.update", {
+          patch: { displayTimeZone: "UTC", workWeek, rank: { timeCriticalHours: hours, topN: 1 } },
+        });
+        const result = await client.call(op, { localDate: "2026-10-19" });
+
+        expect(result.timeline.meetings).toEqual([]);
+        expect(result.header.meetingCount).toBe(0);
+        expect(result.weekLoad.find((bar) => bar.date === "2026-10-20")?.meetingMinutes).toBe(busy);
+        expect(result.top.map((row) => row.item)).toMatchObject([
+          boosted
+            ? { commitmentId: prepId, dominant: "time_critical", why: "meeting 9am" }
+            : { commitmentId: regularId, dominant: "priority" },
+        ]);
+      },
+    );
+  });
+
   it("returns empty state when store is empty", async () => {
     const svc = await startTestService();
     const client = createClient({
