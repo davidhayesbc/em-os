@@ -647,6 +647,7 @@ Repo methods are synchronous. Handlers validate foreign ids and throw `ApiError(
 - **Behaviour:**
   - On the first `today.get` for a date, store the `selectTop` ids in `day_plans`. Later calls reuse that list, marking items `done` when completed. New urgent items do *not* displace it, and only `today.refresh` re-selects.
   - Both ops accept explicit dates from `0101-01-01` through `9998-12-31` inclusive (calendar arithmetic headroom), returning `400 invalid_input` before accessing the store outside that range. Omission still uses the current date in the display time zone.
+  - The daily header, timeline, and planner use meetings overlapping the requested local day, including carry-ins. Week Load reads the configured workweek independently and counts only busy time within each working window. The range boundaries are half-open, so touching a boundary alone is not overlap. `meetings.list` still filters by start time.
   - There is one stable row per accepted date. An unreadable plan is a cache miss; a salvageable list is repaired in place, keeping surviving IDs in their original order. There is no rolling date window, TTL, or eviction: valid distinct days persist. A tighter window or retention cap would change historical plan stability and requires a separate product decision.
   - `toTriage` is `0` in Phase 1: it counts proposed commitments with `createdBy` ≠ `import`.
   - `header.lastSyncAt` and `failingConnectors` come from `sync_state` (P1-12). `offline` connectors are listed with state `offline`, not as failures.

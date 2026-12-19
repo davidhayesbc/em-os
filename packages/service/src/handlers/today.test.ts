@@ -68,6 +68,30 @@ function externalMeeting(start: string, end: string): ExternalMeeting {
   };
 }
 
+async function todayClientWithMeeting(
+  meeting: ExternalMeeting,
+  displayTimeZone: string,
+  workWeek: number[],
+) {
+  const dataDir = tmpDir();
+  const clock = { now: () => new Date(at) };
+  const seedDb = openDb(dataLayout(dataDir).dbFile);
+  try {
+    createMeetingsRepo(seedDb, clock).upsertExternal(meeting);
+  } finally {
+    seedDb.close();
+  }
+  const svc = await startTestService({ dataDir, clock });
+  const client = createClient({
+    transport: httpTransport(`http://127.0.0.1:${svc.port}`),
+    token: svc.token,
+  });
+  await client.call("settings.update", {
+    patch: { displayTimeZone, workWeek, workingHours: { start: "09:00", end: "17:00" } },
+  });
+  return client;
+}
+
 function commitmentInput(overrides: Partial<NewCommitment> & { title: string }): NewCommitment {
   const { title, ...rest } = overrides;
   return {
@@ -225,28 +249,11 @@ describe("today API", () => {
   it.each(todayOps)("%s includes Thursday's meeting in Monday's Week Load only", async (op) => {
     const monday = "2026-10-19";
     const thursday = "2026-10-22";
-    const dataDir = tmpDir();
-    const seedDb = openDb(dataLayout(dataDir).dbFile);
-    try {
-      createMeetingsRepo(seedDb, {
-        now: () => new Date(`${monday}T08:00:00Z`),
-        id: (prefix) => `${prefix}_workshop`,
-      }).upsertExternal(externalMeeting(`${thursday}T09:00:00.000Z`, `${thursday}T15:00:00.000Z`));
-    } finally {
-      seedDb.close();
-    }
-    const svc = await startTestService({ dataDir });
-    const client = createClient({
-      transport: httpTransport(`http://127.0.0.1:${svc.port}`),
-      token: svc.token,
-    });
-    await client.call("settings.update", {
-      patch: {
-        displayTimeZone: "UTC",
-        workWeek: [1, 2, 3, 4, 5],
-        workingHours: { start: "09:00", end: "17:00" },
-      },
-    });
+    const client = await todayClientWithMeeting(
+      externalMeeting(`${thursday}T09:00:00.000Z`, `${thursday}T15:00:00.000Z`),
+      "UTC",
+      [1, 2, 3, 4, 5],
+    );
 
     const mondayResult = await client.call(op, { localDate: monday });
     const thursdayResult = await client.call(op, { localDate: thursday });
@@ -258,6 +265,59 @@ describe("today API", () => {
       expectedLoad,
     );
     expect(mondayResult.weekLoad.find((bar) => bar.date === thursday)).toMatchObject(expectedLoad);
+  });
+
+  it.each(todayOps)("%s includes a carry-in in Week Load and the overlapping day", async (op) => {
+    const monday = "2026-10-19";
+    const thursday = "2026-10-22";
+    const start = "2026-10-18T23:00:00.000Z";
+    const end = `${monday}T15:00:00.000Z`;
+    const client = await todayClientWithMeeting(
+      externalMeeting(start, end),
+      "UTC",
+      [1, 2, 3, 4, 5],
+    );
+
+    const thursdayResult = await client.call(op, { localDate: thursday });
+    expect.soft(thursdayResult.weekLoad.find((bar) => bar.date === monday)).toMatchObject({
+      meetingMinutes: 360,
+      workingMinutes: 480,
+      overloaded: true,
+    });
+    expect(thursdayResult.header).toMatchObject({ meetingCount: 0, freeMinutes: 480 });
+    expect(thursdayResult.timeline.meetings).toEqual([]);
+
+    const mondayResult = await client.call(op, { localDate: monday });
+    expect(mondayResult.header.freeMinutes).toBe(120);
+    expect(mondayResult.timeline.plan.freeBlocks).toEqual([
+      { start: end, end: `${monday}T17:00:00.000Z`, minutes: 120 },
+    ]);
+    expect(mondayResult.header.meetingCount).toBe(1);
+    expect(mondayResult.timeline.meetings).toMatchObject([{ start, end }]);
+  });
+
+  it.each(todayOps)("%s uses local boundaries and preserves sparse workweek order", async (op) => {
+    const wednesday = "2026-10-21";
+    const friday = "2026-10-23";
+    const followingMonday = "2026-10-26";
+    // Both instants are Tuesday UTC; in Auckland the meeting runs Tue 23:00–Wed 12:00.
+    const client = await todayClientWithMeeting(
+      externalMeeting("2026-10-20T10:00:00.000Z", "2026-10-20T23:00:00.000Z"),
+      "Pacific/Auckland",
+      [3, 1, 5, 1],
+    );
+
+    const fridayResult = await client.call(op, { localDate: friday });
+    expect(fridayResult.weekLoad).toMatchObject([
+      { date: wednesday, meetingMinutes: 180 },
+      { date: followingMonday, meetingMinutes: 0 },
+      { date: friday, meetingMinutes: 0 },
+    ]);
+    expect(fridayResult.header).toMatchObject({ meetingCount: 0, freeMinutes: 480 });
+    expect(fridayResult.timeline.meetings).toEqual([]);
+
+    const wednesdayResult = await client.call(op, { localDate: wednesday });
+    expect(wednesdayResult.header).toMatchObject({ meetingCount: 1, freeMinutes: 300 });
   });
 
   describe.each(todayOps)("%s day plan recovery", (op) => {

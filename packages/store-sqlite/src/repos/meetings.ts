@@ -206,7 +206,11 @@ export function createMeetingsRepo(db: Db, deps: Partial<Deps> = {}): MeetingsRe
     listRange(from, to, f = {}) {
       const fromDb = toDbInstant(from);
       const toDb = toDbInstant(to);
-      const clauses = ["start_at >= ?", "start_at < ?"];
+      if (fromDb >= toDb) return [];
+      const clauses =
+        f.mode === "overlap"
+          ? ["end_at > ?", "start_at < ?", "end_at > start_at"]
+          : ["start_at >= ?", "start_at < ?"];
       const values: unknown[] = [fromDb, toDb];
       if (!f.includeCancelled) {
         clauses.push("status != 'cancelled'");

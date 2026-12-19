@@ -294,6 +294,42 @@ describe("MeetingsRepo", () => {
     ).toEqual([a.id, b.id]);
   });
 
+  it("finds meetings overlapping a half-open range without changing start-based listing", () => {
+    const r = repo();
+    const from = "2026-10-25T09:00:00Z";
+    const to = "2026-10-25T11:00:00Z";
+    const insert = (externalId: string, start: string, end: string, cancelled = false) =>
+      r.upsertExternal(
+        externalMeeting({
+          externalId,
+          start: `2026-10-25T${start}:00.000Z`,
+          end: `2026-10-25T${end}:00.000Z`,
+          ...(cancelled ? { status: "cancelled" } : {}),
+        }),
+      ).meeting.id;
+
+    insert("ends-at-from", "07:00", "09:00");
+    const spansRange = insert("spans-range", "07:30", "12:00");
+    const carryIn = insert("carry-in", "08:00", "10:00");
+    const cancelled = insert("cancelled", "08:30", "10:30", true);
+    const exact = insert("exact", "09:00", "11:00");
+    const empty = insert("empty", "09:30", "09:30");
+    const carryOut = insert("carry-out", "10:00", "12:00");
+    insert("starts-at-to", "11:00", "13:00");
+
+    expect(r.listRange(from, to).map((m) => m.id)).toEqual([exact, empty, carryOut]);
+    expect(r.listRange(from, to, { mode: "overlap" }).map((m) => m.id)).toEqual([
+      spansRange,
+      carryIn,
+      exact,
+      carryOut,
+    ]);
+    expect(
+      r.listRange(from, to, { mode: "overlap", includeCancelled: true }).map((m) => m.id),
+    ).toEqual([spansRange, carryIn, cancelled, exact, carryOut]);
+    expect(r.listRange(from, from, { mode: "overlap" })).toEqual([]);
+  });
+
   it("previousOf normalizes seconds-only instant", () => {
     const r = repo();
     const a = r.upsertExternal(
