@@ -12,8 +12,8 @@ export function plan(i: {
   items: RankedItem[];
   effortOf: (commitmentId: string) => number;
 }): DayPlan {
-  const remaining = i.blocks.map((b) => b.minutes);
-  const cursors = i.blocks.map((b) => new Date(b.start));
+  // Block.minutes is rounded for display; placement capacity uses exact endpoints.
+  const windows = i.blocks.map((b) => ({ cursor: Date.parse(b.start), end: Date.parse(b.end) }));
   const placements: DayPlan["placements"] = [];
   const unplaced: string[] = [];
 
@@ -24,31 +24,22 @@ export function plan(i: {
       continue;
     }
 
-    const index = remaining.findIndex((minutes) => minutes >= effort);
-    if (index === -1) {
+    const duration = effort * 60000;
+    const index = windows.findIndex(({ cursor, end }) => cursor + duration <= end);
+    const window = windows[index];
+    if (!window) {
       unplaced.push(item.commitmentId);
       continue;
     }
-
-    const start = cursors[index];
-    if (!start) {
-      unplaced.push(item.commitmentId);
-      continue;
-    }
-    const end = new Date(start.getTime() + effort * 60000);
+    const start = window.cursor;
+    const end = start + duration;
     placements.push({
       commitmentId: item.commitmentId,
       blockIndex: index,
-      start: start.toISOString(),
-      end: end.toISOString(),
+      start: new Date(start).toISOString(),
+      end: new Date(end).toISOString(),
     });
-    const remainingMinutes = remaining[index];
-    if (remainingMinutes == null) {
-      unplaced.push(item.commitmentId);
-      continue;
-    }
-    remaining[index] = remainingMinutes - effort;
-    cursors[index] = end;
+    window.cursor = end;
   }
 
   return { freeBlocks: i.blocks, placements, unplaced };

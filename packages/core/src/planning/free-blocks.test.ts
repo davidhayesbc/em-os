@@ -42,6 +42,35 @@ function ranked(commitmentId: string): RankedItem {
 }
 
 describe("freeBlocks", () => {
+  it("does not bridge another date between two reportable work fragments", () => {
+    expect(
+      freeBlocks({
+        localDate: "2010-11-07",
+        timeZone: "America/St_Johns",
+        workingHours: { start: "00:00", end: "02:00" },
+        meetings: [],
+        now: new Date("2010-11-06T12:00:00Z"),
+        minMinutes: 1,
+      }),
+    ).toEqual([
+      { start: "2010-11-07T02:30:00.000Z", end: "2010-11-07T02:31:00.000Z", minutes: 1 },
+      { start: "2010-11-07T03:30:00.000Z", end: "2010-11-07T05:30:00.000Z", minutes: 120 },
+    ]);
+  });
+
+  it("has no working time when both endpoints fall in the same gap", () => {
+    expect(
+      freeBlocks({
+        localDate: "2026-09-06",
+        timeZone: "America/Santiago",
+        workingHours: { start: "00:15", end: "00:45" },
+        meetings: [],
+        now: new Date("2026-09-05T12:00:00Z"),
+        minMinutes: 15,
+      }),
+    ).toEqual([]);
+  });
+
   it("finds free blocks between two meetings", () => {
     const localDate = "2026-10-20";
     const blocks = freeBlocks({

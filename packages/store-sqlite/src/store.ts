@@ -2,6 +2,7 @@ import type { Store } from "@emos/core";
 import type { Db } from "./driver.js";
 import { createAccomplishmentsRepo } from "./repos/accomplishments.js";
 import { createCommitmentsRepo } from "./repos/commitments.js";
+import { createDayPlansRepo } from "./repos/day-plans.js";
 import { createGoalsRepo } from "./repos/goals.js";
 import { createImportKeysRepo } from "./repos/import-keys.js";
 import { createMeetingsRepo } from "./repos/meetings.js";
@@ -19,6 +20,7 @@ export function createStore(db: Db): Store {
     transaction: <T>(fn: () => T): T => db.transaction(fn),
     accomplishments: createAccomplishmentsRepo(db),
     commitments: createCommitmentsRepo(db),
+    dayPlans: createDayPlansRepo(db),
     goals: createGoalsRepo(db),
     importKeys: createImportKeysRepo(db),
     meetings: createMeetingsRepo(db),

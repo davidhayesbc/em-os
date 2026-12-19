@@ -9,10 +9,16 @@ import type {
 export interface MeetingsRepo {
   upsertExternal(m: ExternalMeeting): { meeting: Meeting; created: boolean };
   get(id: string): Meeting | null;
+  /** By default matches starts in [from, to). Overlap mode matches intersecting intervals. */
   listRange(
     from: IsoDateTime,
     to: IsoDateTime,
-    f?: { includeCancelled?: boolean; personId?: string; classification?: Classification },
+    f?: {
+      mode?: "start" | "overlap";
+      includeCancelled?: boolean;
+      personId?: string;
+      classification?: Classification;
+    },
   ): Meeting[];
   update(
     id: string,

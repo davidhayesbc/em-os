@@ -40,4 +40,30 @@ describe("plan", () => {
     expect(day.placements).toHaveLength(0);
     expect(day.unplaced).toEqual(["c1"]);
   });
+
+  it("checks the exact remaining duration after advancing a block cursor", () => {
+    const early = { start: "2026-10-20T16:00:15Z", end: "2026-10-20T16:02:00Z", minutes: 2 };
+    const late = { start: "2026-10-20T17:00:00Z", end: "2026-10-20T17:01:00Z", minutes: 1 };
+    const day = plan({
+      blocks: [early, late],
+      items: [item("c1"), item("c2"), item("c3")],
+      effortOf: () => 1,
+    });
+
+    expect(day.placements).toEqual([
+      {
+        commitmentId: "c1",
+        blockIndex: 0,
+        start: "2026-10-20T16:00:15.000Z",
+        end: "2026-10-20T16:01:15.000Z",
+      },
+      {
+        commitmentId: "c2",
+        blockIndex: 1,
+        start: "2026-10-20T17:00:00.000Z",
+        end: "2026-10-20T17:01:00.000Z",
+      },
+    ]);
+    expect(day.unplaced).toEqual(["c3"]);
+  });
 });
